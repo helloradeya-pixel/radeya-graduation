@@ -1,10 +1,56 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { useParams } from "react-router-dom";
 import { api, rupiah, fmtDate } from "../lib/api";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { toast } from "sonner";
 import { ArrowRight, ExternalLink } from "lucide-react";
+
+const compressImage = (file, maxWidth = 1400, quality = 0.8) => {
+  return new Promise((resolve) => {
+    if (file.type === "application/pdf" || file.size <= 800 * 1024) {
+      return resolve(file);
+    }
+
+    const reader = new FileReader();
+    reader.readAsDataURL(file);
+    reader.onload = (event) => {
+      const img = new Image();
+      img.src = event.target.result;
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        let width = img.width;
+        let height = img.height;
+
+        if (width > maxWidth) {
+          height = Math.round((height * maxWidth) / width);
+          width = maxWidth;
+        }
+
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, width, height);
+
+        canvas.toBlob(
+          (blob) => {
+            if (!blob) return resolve(file);
+            const compressedFile = new File(
+              [blob],
+              file.name.replace(/\.[^/.]+$/, ".jpg"),
+              { type: "image/jpeg", lastModified: Date.now() }
+            );
+            resolve(compressedFile);
+          },
+          "image/jpeg",
+          quality
+        );
+      };
+      img.onerror = () => resolve(file);
+    };
+    reader.onerror = () => resolve(file);
+  });
+};
 
 export default function InvoicePage() {
   const { id } = useParams();
@@ -13,14 +59,15 @@ export default function InvoicePage() {
   const [amountPaid, setAmountPaid] = useState("");
   const [file, setFile] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const fileInputRef = useRef(null);
 
   const loadInvoice = useCallback(async () => {
     try {
       const { data } = await api.get(`/bookings/${id}`);
       setInvoice(data);
-      
+
       const pkgPrice = parseFloat(data.package_price || 0);
-      
+
       let extraFeesTotal = 0;
       if (data.additional_fees && Array.isArray(data.additional_fees) && data.additional_fees.length > 0) {
         extraFeesTotal = data.additional_fees.reduce((acc, item) => acc + (parseFloat(item.amount) || 0), 0);
@@ -30,7 +77,7 @@ export default function InvoicePage() {
 
       const totalKeseluruhan = pkgPrice + extraFeesTotal;
       const calcBalance = Math.max(totalKeseluruhan - parseFloat(data.amount_paid || 0), 0);
-      
+
       setAmountPaid(calcBalance > 0 ? calcBalance : "");
     } catch {
       toast.error("Invoice tidak ditemukan");
@@ -50,14 +97,29 @@ export default function InvoicePage() {
       return;
     }
 
+    const paidVal = parseFloat(amountPaid);
+    if (isNaN(paidVal) || paidVal <= 0) {
+      toast.error("Nominal pembayaran tidak valid");
+      return;
+    }
+
     setSubmitting(true);
     try {
-      const formData = new FormData();
-      formData.append("file", file);
-      const uploadRes = await api.post("/upload/proof", formData);
-      const proofFileId = uploadRes.data.file_id;
+      const fileToUpload = await compressImage(file);
 
-      const paidVal = parseFloat(amountPaid);
+      if (fileToUpload.size > 4 * 1024 * 1024) {
+        toast.error("Ukuran file maksimal 4 MB. Silakan upload screenshot/foto yang lebih kecil.");
+        setSubmitting(false);
+        return;
+      }
+
+      const formData = new FormData();
+      formData.append("file", fileToUpload);
+
+      const uploadRes = await api.post("/upload/proof", formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+      const proofFileId = uploadRes.data.file_id;
 
       await api.post(`/bookings/${id}/confirm-payment`, {
         amount_paid: paidVal,
@@ -81,10 +143,25 @@ export default function InvoicePage() {
       }
 
       toast.success("Konfirmasi pelunasan berhasil dikirim!");
-      loadInvoice();
       setFile(null);
-    } catch {
-      toast.error("Gagal mengirim konfirmasi pelunasan");
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+      loadInvoice();
+    } catch (err) {
+      console.error("Error pelunasan:", err);
+      const status = err?.response?.status;
+      const detail = err?.response?.data?.detail;
+
+      if (status === 413) {
+        toast.error("Ukuran file terlalu besar (maksimal 4 MB).");
+      } else if (typeof detail === "string") {
+        toast.error(detail);
+      } else if (err?.message === "Network Error") {
+        toast.error("Koneksi terputus atau file terlalu besar. Coba screenshot ulang bukti transfer.");
+      } else {
+        toast.error("Gagal mengirim konfirmasi pelunasan. Silakan coba lagi.");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -94,7 +171,7 @@ export default function InvoicePage() {
   if (!invoice) return <div className="p-10 text-center text-xs">Invoice tidak valid.</div>;
 
   const packagePrice = parseFloat(invoice.package_price || 0);
-  
+
   let extraFeesTotal = 0;
   if (invoice.additional_fees && Array.isArray(invoice.additional_fees) && invoice.additional_fees.length > 0) {
     extraFeesTotal = invoice.additional_fees.reduce((acc, item) => acc + (parseFloat(item.amount) || 0), 0);
@@ -131,7 +208,7 @@ export default function InvoicePage() {
         <p><span className="font-semibold">Jadwal:</span> {fmtDate(invoice.shoot_date)} ({invoice.start_time} - {invoice.end_time})</p>
         <p><span className="font-semibold">Lokasi:</span> {invoice.location}</p>
         <hr className="my-1.5" />
-        
+
         <div className="bg-slate-50 p-2.5 rounded-md border border-slate-200 my-2 space-y-1">
           <p className="text-slate-600">bisa di transfer ke sini yah kak</p>
           <p className="font-bold text-slate-800">BCA Digital (blu): 005506102026  a/n  Ade Sutiawan</p>
@@ -145,7 +222,6 @@ export default function InvoicePage() {
           <span className="font-medium">{rupiah(packagePrice)}</span>
         </div>
 
-        {/* LOOPING BIAYA TAMBAHAN DINAMIS */}
         {invoice.additional_fees && Array.isArray(invoice.additional_fees) && invoice.additional_fees.length > 0 ? (
           invoice.additional_fees.map((fee, idx) => (
             <div key={idx} className="flex justify-between text-amber-700">
@@ -201,8 +277,10 @@ export default function InvoicePage() {
           <div>
             <label className="block text-[11px] font-medium mb-0.5">Upload Bukti Transfer (Foto/PDF)</label>
             <input
+              ref={fileInputRef}
               type="file"
-              onChange={(e) => setFile(e.target.files[0])}
+              accept="image/*,application/pdf"
+              onChange={(e) => setFile(e.target.files?.[0] || null)}
               className="mt-0.5 block w-full text-[11px] text-slate-500 file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:text-[11px] file:font-semibold file:bg-moss-50 file:text-moss-700 hover:file:bg-moss-100"
               required
             />
@@ -223,9 +301,9 @@ export default function InvoicePage() {
                 <span className="font-semibold block text-xs text-moss-900">Bukti Transfer Pelunasan</span>
                 <span className="text-[10px] text-muted-foreground">File pelunasan berhasil di-upload</span>
               </div>
-              <a 
-                href={`${api.defaults.baseURL || ""}/files/${invoice.proof_file_id}`} 
-                target="_blank" 
+              <a
+                href={`${api.defaults.baseURL || ""}/files/${invoice.proof_file_id}`}
+                target="_blank"
                 rel="noreferrer"
               >
                 <Button variant="outline" className="h-8 text-xs gap-1 border-moss-900/20 text-moss-900 hover:bg-moss-50">
