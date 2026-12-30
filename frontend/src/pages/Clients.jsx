@@ -27,6 +27,82 @@ const localizer = dateFnsLocalizer({ format: (date, fmt, options) => format(date
 export default function Clients() {
   const [bookings, setBookings] = useState([]);
   const [photographers, setPhotographers] = useState([]);
+  const [fgModalBooking, setFgModalBooking] = useState(null);
+  const [fgAvailability, setFgAvailability] = useState([]);
+  const [loadingFgAvail, setLoadingFgAvail] = useState(false);
+
+  const openFgModal = async (b) => {
+    setFgModalBooking(b);
+    setFgAvailability([]);
+    setLoadingFgAvail(true);
+    try {
+      const res = await api.get("/photographers/availability", {
+        params: {
+          shoot_date: b.shoot_date,
+          start_time: (b.start_time || "09:00").substring(0, 5),
+          end_time: (b.end_time || "10:00").substring(0, 5),
+        },
+      });
+      const data = res?.data ?? res;
+      setFgAvailability(Array.isArray(data) ? data : []);
+    } catch (e) {
+      console.error(e);
+      alert("Gagal cek jadwal FG.");
+    } finally {
+      setLoadingFgAvail(false);
+    }
+  };
+
+  const assignFg = async (photographer_id) => {
+    if (!fgModalBooking) return;
+    try {
+      await api.put(`/bookings/${fgModalBooking.booking_id}`, { photographer_id });
+      setFgModalBooking(null);
+      window.location.reload();
+    } catch (e) {
+      console.error(e);
+      alert("Gagal menyimpan FG.");
+    }
+  };
+
+  const handleSendBriefFG = (b) => {
+    const fg = (Array.isArray(photographers) ? photographers : []).find(
+      (p) => p.photographer_id === b.photographer_id
+    );
+    const rawWa = (fg?.whatsapp || fg?.phone || "").toString().replace(/\D/g, "");
+    if (!rawWa) {
+      alert("Pilih FG dulu atau pastikan nomor WA FG sudah diisi.");
+      return;
+    }
+    const wa = rawWa.startsWith("0") ? "62" + rawWa.substring(1) : rawWa;
+    const msg = `Halo ${fg?.name || "Kak"}, ini brief jadwal Radeya Photography:\n` +
+      `Nama Klien: ${b.full_name}\n` +
+      `Paket: ${b.package_name}\n` +
+      `Tanggal: ${b.shoot_date}\n` +
+      `Jam: ${(b.start_time || "").substring(0, 5)} - ${(b.end_time || "").substring(0, 5)} WIB\n` +
+      `Lokasi: ${b.location || "-"}\n` +
+      `Drive: ${b.drive_link || "-"}`;
+    window.open(`https://wa.me/${wa}?text=${encodeURIComponent(msg)}`, "_blank");
+  };
+
+  const handleSendPickMeWA = (b) => {
+    const rawWa = (b.whatsapp || "").toString().replace(/\D/g, "");
+    if (!rawWa) {
+      alert("Nomor WA klien tidak tersedia.");
+      return;
+    }
+    const wa = rawWa.startsWith("0") ? "62" + rawWa.substring(1) : rawWa;
+    const folderId = b.drive_link && b.drive_link.includes("folders/")
+      ? b.drive_link.split("folders/")[1].split(/[?&/]/)[0]
+      : "";
+    const pickmeUrl = folderId
+      ? `https://selector.radeyaphoto.my.id/?folder=${folderId}`
+      : "https://selector.radeyaphoto.my.id";
+    const msg = `Halo Kak ${b.full_name}, terima kasih sudah foto bersama Radeya Photography!\n` +
+      `Silakan pilih foto RAW melalui link berikut:\n${pickmeUrl}\n` +
+      `Setelah selesai memilih, jangan lupa klik *Submit* ya Kak.`;
+    window.open(`https://wa.me/${wa}?text=${encodeURIComponent(msg)}`, "_blank");
+  };
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -547,6 +623,30 @@ export default function Clients() {
 
                 <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-gray-100">
                   <Button
+                    onClick={() => openFgModal(b)}
+                    size="sm"
+                    variant="outline"
+                    className="h-8 text-xs px-2.5 border-moss-900/20 text-moss-900"
+                  >
+                    Pilih FG
+                  </Button>
+                  <Button
+                    onClick={() => handleSendBriefFG(b)}
+                    size="sm"
+                    variant="outline"
+                    className="h-8 text-xs px-2.5 border-blue-200 text-blue-700 hover:bg-blue-50"
+                  >
+                    Brief FG
+                  </Button>
+                  <Button
+                    onClick={() => handleSendPickMeWA(b)}
+                    size="sm"
+                    variant="outline"
+                    className="h-8 text-xs px-2.5 border-purple-200 text-purple-700 hover:bg-purple-50"
+                  >
+                    PickMe
+                  </Button>
+                  <Button
                     onClick={() => handleSendReminder(b)}
                     size="sm"
                     className="h-8 bg-emerald-600 hover:bg-emerald-700 text-white text-xs gap-1 px-3"
@@ -938,6 +1038,42 @@ export default function Clients() {
             <Button variant="outline" className="rounded-xl h-10 text-xs" onClick={() => setSelected(null)}>Batal</Button>
             <Button className="bg-moss-900 hover:bg-moss-800 text-white rounded-xl h-10 text-xs" onClick={saveDetail}>Simpan Perubahan</Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={!!fgModalBooking} onOpenChange={(open) => !open && setFgModalBooking(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base">Pilih FG — {fgModalBooking?.full_name}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-2 max-h-80 overflow-y-auto py-1">
+            {loadingFgAvail && <p className="text-xs text-muted-foreground text-center py-4">Mengecek jadwal FG...</p>}
+            {!loadingFgAvail && fgAvailability.length === 0 && (
+              <p className="text-xs text-muted-foreground text-center py-4">Tidak ada data FG.</p>
+            )}
+            {!loadingFgAvail && fgAvailability.map((fg) => (
+              <button
+                key={fg.photographer_id}
+                onClick={() => assignFg(fg.photographer_id)}
+                className="w-full text-left p-2.5 rounded-lg border hover:bg-gray-50 flex items-center justify-between gap-2"
+              >
+                <div>
+                  <p className="text-sm font-medium text-gray-900">{fg.name}</p>
+                  {!fg.is_available && fg.conflict_info && (
+                    <p className="text-[11px] text-red-600">{fg.conflict_info}</p>
+                  )}
+                </div>
+                <span
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                    fg.is_available
+                      ? "bg-emerald-100 text-emerald-700"
+                      : "bg-red-100 text-red-700"
+                  }`}
+                >
+                  {fg.is_available ? "Kosong" : "Bentrok"}
+                </span>
+              </button>
+            ))}
+          </div>
         </DialogContent>
       </Dialog>
     </AdminLayout>

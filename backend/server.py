@@ -550,6 +550,58 @@ async def delete_package(package_id: str, request: Request):
 async def list_photographers():
     return await db.photographers.find({}, {"_id": 0}).sort("name", 1).to_list(500)
 
+@api_router.get("/photographers/availability")
+async def check_photographers_availability(
+    shoot_date: str = Query(..., description="Tanggal sesi misal 2026-06-15"),
+    start_time: str = Query(..., description="Jam mulai misal 09:00"),
+    end_time: str = Query(..., description="Jam selesai misal 10:00")
+):
+    """Cek fotografer mana saja yang kosong (tidak ada bentrok jadwal di tanggal & jam tersebut)"""
+    all_photographers = await db.photographers.find({}, {"_id": 0}).to_list(500)
+    
+    # Ambil semua booking di tanggal yang sama yang aktif (status bukan cancelled)
+    bookings_on_date = await db.bookings.find({
+        "shoot_date": shoot_date,
+        "status": {"$ne": "cancelled"},
+        "photographer_id": {"$ne": None}
+    }, {"_id": 0, "photographer_id": 1, "start_time": 1, "end_time": 1, "full_name": 1}).to_list(1000)
+
+    # Helper untuk konversi waktu HH:MM ke menit dalam sehari
+    def time_to_mins(t_str):
+        try:
+            parts = t_str.split(":")
+            return int(parts[0]) * 60 + int(parts[1])
+        except:
+            return 0
+
+    req_start = time_to_mins(start_time)
+    req_end = time_to_mins(end_time)
+
+    result = []
+    for pho in all_photographers:
+        pho_id = pho["photographer_id"]
+        is_available = True
+        conflict_info = None
+
+        for b in bookings_on_date:
+            if b.get("photographer_id") == pho_id:
+                b_start = time_to_mins(b.get("start_time", "00:00"))
+                b_end = time_to_mins(b.get("end_time", "00:00"))
+                
+                # Cek overlap waktu: (StartA < EndB) dan (EndA > StartB)
+                if req_start < b_end and req_end > b_start:
+                    is_available = False
+                    conflict_info = f"Bentrok dengan klien {b.get('full_name')} ({b.get('start_time')} - {b.get('end_time')})"
+                    break
+
+        result.append({
+            **pho,
+            "is_available": is_available,
+            "conflict_info": conflict_info
+        })
+
+    return result
+
 @api_router.post("/photographers", response_model=Photographer)
 async def create_photographer(body: PhotographerIn, request: Request):
     await get_current_user(request)
