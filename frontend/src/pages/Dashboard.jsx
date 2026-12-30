@@ -485,24 +485,35 @@ export default function Dashboard() {
 
             <div className="space-y-3">
               {selectedMonth.clients && selectedMonth.clients.length > 0 ? (
-                selectedMonth.clients.map((client, idx) => (
-                  <div 
-                    key={idx} 
-                    onClick={() => handleClientClick(client.booking_id)}
-                    className="p-3 rounded-xl border border-neutral-100 bg-neutral-50 hover:bg-moss-50/60 cursor-pointer flex justify-between items-center text-xs sm:text-sm transition-colors"
-                  >
-                    <div>
-                      <p className="font-bold text-moss-900 underline decoration-moss-300">{client.client_name || client.full_name}</p>
-                      <p className="text-muted-foreground text-[11px]">{client.package_name} • {client.date || client.shoot_date}</p>
+                selectedMonth.clients.map((client, idx) => {
+                  const hasFg = Boolean(
+                    (client.photographer_id && client.photographer_id !== "none") ||
+                    (client.photographer_name && client.photographer_name !== "Belum Ditugaskan" && client.photographer_name.trim() !== "")
+                  );
+
+                  const badgeColor = !hasFg
+                    ? "bg-amber-100 text-amber-700"
+                    : "bg-green-100 text-green-700";
+
+                  return (
+                    <div 
+                      key={idx} 
+                      onClick={() => handleClientClick(client.booking_id)}
+                      className="p-3 rounded-xl border border-neutral-100 bg-neutral-50 hover:bg-moss-50/60 cursor-pointer flex justify-between items-center text-xs sm:text-sm transition-colors"
+                    >
+                      <div>
+                        <p className="font-bold text-moss-900 underline decoration-moss-300">{client.client_name || client.full_name}</p>
+                        <p className="text-muted-foreground text-[11px]">{client.package_name} • {client.date || client.shoot_date}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="font-semibold text-moss-800">{rupiah(client.total_price || client.amount_paid || 0)}</p>
+                        <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${badgeColor}`}>
+                          {client.payment_type ? client.payment_type.toUpperCase() : 'DETAIL'}
+                        </span>
+                      </div>
                     </div>
-                    <div className="text-right">
-                      <p className="font-semibold text-moss-800">{rupiah(client.total_price || client.amount_paid || 0)}</p>
-                      <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${client.status === 'confirmed' || client.payment_type === 'full' ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'}`}>
-                        {client.payment_type ? client.payment_type.toUpperCase() : 'DETAIL'}
-                      </span>
-                    </div>
-                  </div>
-                ))
+                  );
+                })
               ) : (
                 <p className="text-xs text-muted-foreground text-center py-6">
                   Belum ada rincian klien yang tersedia untuk bulan ini.
