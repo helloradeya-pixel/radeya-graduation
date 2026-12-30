@@ -1143,7 +1143,9 @@ async def analytics(
             "payment_type": b.get("payment_type"),
             "amount_paid": b.get("amount_paid"),
             "total_price": total_price_client,
-            "status": b.get("status")
+            "status": b.get("status"),
+            "photographer_id": b.get("photographer_id"),
+            "photographer_name": b.get("photographer_name"),
         })
 
     status_counts = {}
